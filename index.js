@@ -10,24 +10,69 @@
   if (window.__bbtv) return;
   window.__bbtv = true;
 
-  var HOST_ALT = { 'bingebang.st': 'bingebang.club', 'www.bingebang.st': 'bingebang.club' };
+  var HOST_ALT = {
+    'bingebang.st': 'bingebang.sx',
+    'www.bingebang.st': 'bingebang.sx',
+    'bingebang.to': 'bingebang.sx',
+    'www.bingebang.to': 'bingebang.sx',
+    'bingebang.pw': 'bingebang.sx',
+    'www.bingebang.pw': 'bingebang.sx',
+    'bingebang.club': 'bingebang.sx',
+    'www.bingebang.club': 'bingebang.sx',
+    'www.bingebang.sx': 'bingebang.sx'
+  };
   var MEDIA = { 10252: 'toggle', 415: 'play', 19: 'pause', 413: 'toggle', 417: 'ffwd', 412: 'rwnd' };
   var ARROWS = { 37: 'left', 38: 'up', 39: 'right', 40: 'down' };
   var SEL = 'a[href],button,[role="button"],[tabindex]:not([tabindex="-1"]),summary,select,input[type="search"],input[type="text"],input:not([type])';
   var GUARD_KEY = 'bbtv-fail';
+  var isPlay = /^\/[^/]+\/play\//.test(location.pathname);
+
+  /* The new site ships its own TV UI. tvm-html = TVM screens, pl-tvmode = its
+     TV player layer; our fallback layer must stay out of their way. */
+  var nativeWatched = false;
+  function nativeTV() {
+    var r = document.documentElement;
+    return !!r && (r.classList.contains('tvm-html') || r.classList.contains('pl-tvmode'));
+  }
+  function syncNative() {
+    var r = document.documentElement;
+    if (!r) return;
+    if (nativeTV()) {
+      if (r.classList.contains('bbtv-native')) return;
+      r.classList.add('bbtv-native');
+      r.classList.remove('bbtv-play');
+      if (hudEl) hud('', 0);
+    } else if (r.classList.contains('bbtv-native')) {
+      r.classList.remove('bbtv-native');
+    }
+  }
+  function watchNative() {
+    if (!document.documentElement) return;
+    syncNative();
+    if (nativeWatched) return;
+    nativeWatched = true;
+    try {
+      new MutationObserver(syncNative).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    } catch (e) {}
+  }
+
+  /* The play page's single popup ad opens a new window; never let it steal the TV screen. */
+  if (isPlay) {
+    try { window.open = function () { return null; }; } catch (e) {}
+  }
 
   var CSS = [
-    /* 10px root makes 15px body text; scale for a 10-foot view */
-    'html{font-size:12.5px!important}',
+    /* 10px root makes 15px body text; scale for a 10-foot view. Native TV surfaces keep their own scale. */
+    'html:not(.tvm-html):not(.pl-tvmode){font-size:12.5px!important}',
     /* site styles focus with :focus-visible only, which Chromium 78 ignores */
-    'a:focus,button:focus,[tabindex]:focus,[role="button"]:focus,input:focus,select:focus{',
+    'html:not(.tvm-html):not(.pl-tvmode) a:focus,html:not(.tvm-html):not(.pl-tvmode) button:focus,html:not(.tvm-html):not(.pl-tvmode) [tabindex]:focus,html:not(.tvm-html):not(.pl-tvmode) [role="button"]:focus,html:not(.tvm-html):not(.pl-tvmode) input:focus,html:not(.tvm-html):not(.pl-tvmode) select:focus{',
     'outline:2px solid #a78bfa!important;outline-offset:2px!important;',
     'box-shadow:0 0 0 4px rgba(167,139,250,.30)!important;border-radius:6px;',
     'transform:scale(1.03);transition:transform .12s ease,box-shadow .12s ease;position:relative;z-index:5}',
-    'html.bbtv-play body{overflow:hidden!important}',
-    'html.bbtv-play video{width:100vw!important;height:100vh!important;object-fit:contain!important;background:#000}',
+    'html.bbtv-play:not(.tvm-html):not(.pl-tvmode) body{overflow:hidden!important}',
+    'html.bbtv-play:not(.tvm-html):not(.pl-tvmode) video{width:100vw!important;height:100vh!important;object-fit:contain!important;background:#000}',
     /* cues are burned at native resolution; scale with the 12.5px root */
-    'video::cue{background-color:rgba(0,0,0,.55);font-size:1.35em}'
+    'html:not(.tvm-html):not(.pl-tvmode) video::cue{background-color:rgba(0,0,0,.55);font-size:1.35em}'
   ].join('');
 
   /* TizenBrew evaluates this at executionContextCreated, where <html> may not exist yet. */
@@ -42,6 +87,7 @@
     return true;
   }
   if (!mountStyle()) document.addEventListener('readystatechange', mountStyle);
+  if (document.documentElement) watchNative();
 
   function onReady(fn) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, { once: true });
@@ -83,7 +129,6 @@
 
   /* ---------- D-pad cursor: the TV engine's spatial nav does not reach this page ---------- */
   var FOCUS_KEY = 'bbtv-focus';
-  var isPlay = /^\/[^/]+\/play\//.test(location.pathname);
   var prefX = null;      /* remembered column, so vertical moves do not drift */
   var scopeOrigin = null; /* element to refocus when a modal closes */
   var lastFocus = null;
@@ -263,6 +308,7 @@
   }
 
   function remember() {
+    if (nativeTV()) return;
     var m = marker(document.activeElement);
     if (!m) return;
     try {
@@ -356,17 +402,18 @@
       hud('', 0);
     }
     document.addEventListener('waiting', function (e) {
-      if (!e.target || e.target.tagName !== 'VIDEO') return;
+      if (nativeTV() || !e.target || e.target.tagName !== 'VIDEO') return;
       clearTimeout(t1);
       clearTimeout(t2);
       t1 = setTimeout(function () {
+        if (nativeTV()) return;
         hud('Buffering\u2026', 0);
-        t2 = setTimeout(function () { hud('Still buffering \u2014 Back, then pick another server', 0); }, 20000);
+        t2 = setTimeout(function () { if (!nativeTV()) hud('Still buffering \u2014 Back, then pick another server', 0); }, 20000);
       }, 2000);
     }, true);
     ['playing', 'canplay'].forEach(function (name) {
       document.addEventListener(name, function (e) {
-        if (e.target && e.target.tagName === 'VIDEO') clear();
+        if (!nativeTV() && e.target && e.target.tagName === 'VIDEO') clear();
       }, true);
     });
   }
@@ -392,6 +439,7 @@
     function run() {
       timer = null;
       ranAt = Date.now();
+      if (nativeTV()) return;
       var s = scope();
       if (s && s !== prevScope) {
         var a = document.activeElement;
@@ -441,6 +489,7 @@
   document.addEventListener('focusin', function () { setTimeout(remember, 300); });
 
   window.addEventListener('keydown', function (e) {
+    if (nativeTV()) return;
     var code = e.keyCode || e.which;
     keyed = true;
 
@@ -516,6 +565,7 @@
 
   /* The site never binds media keys, so they die unless we take them. */
   window.addEventListener('keydown', function (e) {
+    if (nativeTV()) return;
     var code = e.keyCode || e.which;
     var v = document.querySelector('video');
 
@@ -542,6 +592,26 @@
     }
   }, true);
 
+  /* Native TV player binds its own remote keys; add only the Tizen media keys it misses. */
+  window.addEventListener('keydown', function (e) {
+    if (!nativeTV()) return;
+    var code = e.keyCode || e.which;
+    if (code !== 10252 && code !== 413) return;
+    if (code === 413 && !isPlay) return;
+    var v = document.querySelector('video');
+    if (!v) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (code === 10252) {
+      v.paused ? playThen(function () { return v.play(); }) : v.pause();
+      return;
+    }
+    if (!v.paused) v.pause();
+    var back = document.querySelector('[data-back]');
+    if (back) back.click();
+    else if (history.length > 1) history.back();
+  }, true);
+
   /* Documented failure modes: expired access pass / all servers failed. */
   function startWatchdog() {
     var debounce = null;
@@ -553,6 +623,8 @@
     }
 
     function failed() {
+      var err = document.querySelector('.pl-err');
+      if (err && visible(err)) return true;
       if (!broken()) return false;
       /* innerText, not textContent: hidden menus and hints must not count */
       var t = document.body ? document.body.innerText || '' : '';
@@ -576,26 +648,27 @@
 
     new MutationObserver(function () {
       clearTimeout(debounce);
-      debounce = setTimeout(function () { if (failed()) recover(); }, 700);
+      debounce = setTimeout(function () { if (!nativeTV() && failed()) recover(); }, 700);
     }).observe(document.body || document.documentElement, { childList: true, subtree: true });
 
     document.addEventListener('error', function (e) {
-      if (e.target && e.target.tagName === 'VIDEO') reloadThrottled();
+      if (!nativeTV() && e.target && e.target.tagName === 'VIDEO') reloadThrottled();
     }, true);
   }
 
-  /* The project rotates domains; recover from a dead one instead of a blank screen. */
+  /* Recover from old/gateway hosts instead of showing a dead or empty screen. */
   function checkHostFallback() {
     var alt = HOST_ALT[location.hostname];
-    if (!alt) return;
+    if (!alt || alt === location.hostname) return;
     try { if (sessionStorage.getItem('bbtv-host-tried')) return; } catch (e) {}
+    var gateway = /(^|\.)bingebang\.club$/.test(location.hostname);
     setTimeout(function () {
       var text = document.body ? (document.body.textContent || '').trim() : '';
-      var dead = /just a moment|attention required|checking your browser/i.test(document.title + ' ' + text);
+      var dead = gateway || /just a moment|attention required|checking your browser/i.test(document.title + ' ' + text);
       if (!dead && text.length >= 120) return;
       try { sessionStorage.setItem('bbtv-host-tried', '1'); } catch (e) {}
       location.replace(location.protocol + '//' + alt + location.pathname + location.search);
-    }, 8000);
+    }, gateway ? 0 : 8000);
   }
 
   /* Release the decoder and its MSE buffers before the next document allocates a new pipeline.
@@ -615,17 +688,19 @@
   });
 
   onReady(function () {
+    watchNative();
+    checkHostFallback();
+    if (nativeTV()) return;
     if (isPlay) document.documentElement.classList.add('bbtv-play');
     startWatchdog();
     startNavObserver();
     startBufferWatch();
     /* the player hides its bar after a few idle seconds; hold it up while the cursor is in it */
     if (isPlay) setInterval(function () {
-      if (controlFocused()) wake(true);
+      if (!nativeTV() && controlFocused()) wake(true);
     }, 2000);
-    checkHostFallback();
     if (!isPlay) setTimeout(function () {
-      if (keyed) return;
+      if (nativeTV() || keyed) return;
       if (restore()) return;
       if (!document.activeElement || document.activeElement === document.body) focusDefault();
     }, 800);

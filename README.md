@@ -1,9 +1,21 @@
 # BingeBang TV
 
-A [TizenBrew](https://github.com/reisxd/TizenBrew) site-modification module that makes `bingebang.st`
+A [TizenBrew](https://github.com/reisxd/TizenBrew) site-modification module that makes `bingebang.sx`
 usable with a Samsung TV remote and a 10-foot viewing distance.
 
-## What it patches
+## v1.5 — native TV mode bridge
+
+`bingebang.sx` now ships its own TV mode (`/tv-mode`, `html.tvm-html`) and a TV player layer
+(`html.pl-tvmode`), including remote navigation, focus rings, player controls and its own pop-up handling.
+The module now stands down on those surfaces so the site's native UI gets every key, and only fills the gaps:
+
+- Updates the start URL to `https://bingebang.sx` and redirects legacy hosts / the `.club` gateway to `.sx`.
+- Adds Tizen media keys the native TV player leaves unbound: Play/Pause (`10252`) and Stop (`413`).
+- Blocks the player's pop-up ad window on `/movie/play/*` and `/tv/play/*`.
+- Keeps the D-pad/focus fallback (and everything in the table below) for the normal desktop site.
+- Adapts the retry watchdog to the new `.pl-err` error card and keeps the `pagehide` decoder cleanup.
+
+## What it patches (fallback layer, normal desktop site)
 
 | Problem | Fix |
 |---|---|
@@ -25,7 +37,7 @@ usable with a Samsung TV remote and a 10-foot viewing distance.
 | Site never binds media keys (0 occurrences in the bundle) | `MediaPlayPause/Play/Pause/Stop/FastForward/Rewind` routed to the `<video>` |
 | "All servers failed" / expired access pass | Acts only when a `<video>` is genuinely stalled **and** the visible text is a terminal error; retries once, then shows `Stream failing — Back, then pick another server`. Budget of 2 actions per URL per 5 min, persisted in `sessionStorage`, so it cannot loop or reload-storm |
 | Switching titles after a long 4K session gets laggy: a torn-down 4K pipeline keeps its decoder and MSE buffers until GC | On `pagehide` (real navigations only, not bfcache restores) the video is paused, its `src` removed, `load()`ed and the blob URL revoked, so the decoder is released before the next document allocates one |
-| Domain rotation (`bingebang.st` ↔ `bingebang.club`) | Swaps host once on a dead/Cloudflare page instead of showing a blank screen |
+| Legacy domains / gateway (`bingebang.st`, `.to`, `.pw`, `.club`) | Swaps host once to `bingebang.sx` instead of showing a dead, blank or gateway page |
 
 ## Install
 
@@ -33,12 +45,12 @@ TizenBrew loads modules through jsDelivr, so the repo must be **public** and at 
 
 1. Push this directory to a public GitHub repo, e.g. `yourname/bingebang-tv`.
 2. On the TV: TizenBrew → Modules → **+** → **GitHub** → enter `yourname/bingebang-tv`.
-3. Launch it from the module list. It opens `https://bingebang.st` with the script injected on every page load.
+3. Launch it from the module list. It opens `https://bingebang.sx` with the script injected on every page load.
 
 ## Editing
 
-jsDelivr caches hard. After a change, bump `version` in `package.json`, commit, tag (`git tag v1.4.1 && git push --tags`),
-then reference `yourname/bingebang-tv@v1.4.1` in TizenBrew — or purge the cache at
+jsDelivr caches hard. After a change, bump `version` in `package.json`, commit, tag (`git tag v1.5.0 && git push --tags`),
+then reference `yourname/bingebang-tv@v1.5.0` in TizenBrew — or purge the cache at
 `https://cdn.jsdelivr.net/gh/yourname/bingebang-tv/`.
 
 Fast loop without republishing: open the site in desktop Chrome and paste the contents of `index.js` into the console.
