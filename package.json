@@ -1,8 +1,8 @@
 {
   "name": "bingebang-tv",
   "appName": "BingeBang TV",
-  "version": "1.5.0",
-  "description": "Tizen-friendly bridge for bingebang.sx: stands down for the site's native TV mode and TV player, plugs the missing Tizen media keys, blocks player pop-up windows, and keeps the D-pad/focus fallback for the desktop site plus decoder cleanup and host fallback.",
+  "version": "1.5.2",
+  "description": "Tizen-friendly bridge for bingebang.sx: stands down for the site's native TV mode and TV player, plugs the missing Tizen media keys, keeps the site's ad-free cookie renewed, blocks player pop-up windows plus stray ad overlays with Back/Stop rescue, and keeps the D-pad/focus fallback for the desktop site plus decoder cleanup and host fallback.",
   "packageType": "mods",
   "websiteURL": "https://bingebang.sx",
   "main": "index.js",

@@ -3,6 +3,23 @@
 A [TizenBrew](https://github.com/reisxd/TizenBrew) site-modification module that makes `bingebang.sx`
 usable with a Samsung TV remote and a 10-foot viewing distance.
 
+## v1.5.2 — ad rescue for the remote
+
+- Extends the play-route popup guard beyond `window.open` to `target=_blank`, external anchors,
+  forms and `javascript:`/`data:`/`blob:` links.
+- Watches player routes for unexpected fixed/absolute top-layer overlays, ad iframes/`ins` and
+  popup controls outside the site's native `.pl-*` / TV UI. Click a close/skip/× control when
+  present; otherwise hide the layer, stop its media and refocus the player.
+- On the native TV player, Back (`27`/`8`/`10009`/`461`) and Stop (`413`) dismiss an unexpected
+  ad layer before the player sees the key. Known native UI (`.pl-gate`, `.pl-tv-bar`, etc.) is
+  left alone, and Back continues to reach the player when no stray overlay is present.
+
+## v1.5.1 — ad-free player
+
+- Renews the site's own 24-hour "Show ads" opt-out cookie (`bb_adoff`) on every page load, so the
+  player's popup ad never arms during a session.
+- Keeps the `window.open` guard on player routes as a backstop.
+
 ## v1.5 — native TV mode bridge
 
 `bingebang.sx` now ships its own TV mode (`/tv-mode`, `html.tvm-html`) and a TV player layer

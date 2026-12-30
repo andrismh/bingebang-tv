@@ -25,7 +25,18 @@
   var ARROWS = { 37: 'left', 38: 'up', 39: 'right', 40: 'down' };
   var SEL = 'a[href],button,[role="button"],[tabindex]:not([tabindex="-1"]),summary,select,input[type="search"],input[type="text"],input:not([type])';
   var GUARD_KEY = 'bbtv-fail';
+  var BACK = { 27: 1, 8: 1, 10009: 1, 461: 1 };
   var isPlay = /^\/[^/]+\/play\//.test(location.pathname);
+
+  /* The site's own "turn ads off for 24 hours" toggle is just the bb_adoff cookie.
+     Renew it on every page load so the player's popup ad never arms. */
+  (function keepAdsOff() {
+    try {
+      if (!/(^|\.)bingebang\.(sx|st|to|pw|club)$/i.test(location.hostname)) return;
+      var until = Math.floor(Date.now() / 1000) + 86400;
+      document.cookie = 'bb_adoff=' + until + ';path=/;max-age=86400;samesite=lax' + (location.protocol === 'https:' ? ';secure' : '');
+    } catch (e) {}
+  })();
 
   /* The new site ships its own TV UI. tvm-html = TVM screens, pl-tvmode = its
      TV player layer; our fallback layer must stay out of their way. */
@@ -59,6 +70,44 @@
   /* The play page's single popup ad opens a new window; never let it steal the TV screen. */
   if (isPlay) {
     try { window.open = function () { return null; }; } catch (e) {}
+
+    function externalUrl(url) {
+      try {
+        var u = new URL(url, location.href);
+        if (u.protocol === 'javascript:' || u.protocol === 'data:' || u.protocol === 'blob:') return true;
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+        return !/(^|\.)bingebang\.(sx|st|to|pw|club)$/i.test(u.hostname);
+      } catch (e) { return false; }
+    }
+    /* Also stop ads that try to escape through target=_blank links or forms. */
+    document.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!a) return;
+      if ((a.getAttribute('target') || '') === '_blank' || externalUrl(a.href)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    }, true);
+    document.addEventListener('submit', function (e) {
+      var f = e.target;
+      if (!f) return;
+      if ((f.getAttribute('target') || '') === '_blank' || externalUrl(f.action || '')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    }, true);
+
+    /* Back closes an unexpected ad layer before it ever reaches the player. */
+    window.addEventListener('keydown', function (e) {
+      if (!nativeTV()) return;
+      var code = e.keyCode || e.which;
+      if (!BACK[code] && code !== 413) return;
+      var info = topOverlay();
+      if (!info) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      dismissOverlay(info);
+    }, true);
   }
 
   var CSS = [
@@ -392,6 +441,207 @@
     return true;
   }
 
+  /* ---------- unexpected ad layers: close them before the remote gets stuck ---------- */
+  var AD_UI = '.pl-top,.pl-bottom,.pl-controls,.pl-tv-bar,.pl-tv-center,.pl-tv-pop,.pl-tv-tip,' +
+    '.pl-gate,.pl-err,.pl-expired,.pl-nextcd,.pl-ctxmenu,.pl-tip,.pl-picker,.pl-help,.pl-cues,' +
+    '.pl-pause-info,.pl-subp,.pl-chiprow,.pl-opt-tiles,.pl-font-list,.pl-lang-list,.pl-sub-tiles,' +
+    '.share-overlay,.modal-overlay,.login-overlay,.search-overlay,.yt-modal,.tvm-dlg,.tvm-toast,' +
+    '[data-player],#bbtv-hud,#bbtv-style';
+
+  function nativeOwned(el) {
+    if (!el || el.nodeType !== 1) return true;
+    if (/^(SCRIPT|STYLE|LINK|META|VIDEO|AUDIO|SOURCE|TRACK|CANVAS|SVG|PATH|BR|HR|TEMPLATE|NOSCRIPT)$/.test(el.tagName)) return true;
+    try { if (el.closest && el.closest(AD_UI)) return true; } catch (e) {}
+    for (var n = el; n && n !== document.documentElement && n !== document.body; n = n.parentElement) {
+      var cls = n.className;
+      if (typeof cls === 'string' && /(^|\s)(pl-|tvm-)/.test(cls)) return true;
+    }
+    return false;
+  }
+
+  function overlayStyle(el) {
+    try {
+      /* never hide a container that holds the actual player video */
+      if (el.querySelector && el.querySelector('video')) return null;
+      var cs = getComputedStyle(el);
+      if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.05) return null;
+      var r = el.getBoundingClientRect();
+      if (r.width < 40 || r.height < 40) return null;
+      if (el.tagName === 'IFRAME' || el.tagName === 'INS') return { el: el };
+      var fixed = cs.position === 'fixed';
+      var abs = cs.position === 'absolute';
+      var z = parseInt(cs.zIndex, 10);
+      if (isNaN(z)) z = 0;
+      if (!fixed && !(abs && z >= 100)) return null;
+      var vp = Math.max(1, innerWidth * innerHeight);
+      if (r.width * r.height < vp * 0.08 && !(fixed && z >= 1000)) return null;
+      return { el: el };
+    } catch (e) { return null; }
+  }
+
+  function overlayFrom(node) {
+    if (!node || node.nodeType !== 1 || nativeOwned(node)) return null;
+    var best = null;
+    for (var n = node; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      if (nativeOwned(n)) break;
+      var info = overlayStyle(n);
+      if (info) best = info;
+    }
+    return best;
+  }
+
+  function restorePlayerFocus() {
+    var v = document.querySelector('video');
+    var a = document.activeElement;
+    if (a && a !== document.body && !visible(a)) {
+      try { a.blur(); } catch (e) {}
+      a = null;
+    }
+    if (a && a !== document.body) return;
+    var target = document.querySelector('.pl-tv-center button,.pl-controls button,.pl-tv-bar button') || v;
+    if (target) {
+      try { target.focus({ preventScroll: true }); } catch (e) { try { target.focus(); } catch (err) {} }
+    }
+  }
+
+  function closeControlIn(el) {
+    var list = el.querySelectorAll ? el.querySelectorAll('button,a,[role="button"],[tabindex]') : [];
+    for (var i = 0; i < list.length; i++) {
+      var b = list[i];
+      if (!visible(b)) continue;
+      var text = ((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') +
+        ' ' + (b.className || '') + ' ' + (b.textContent || '')).replace(/\s+/g, ' ').trim();
+      if (/(close|skip|dismiss|no thanks|not now|×|✕|(^|\s)x(\s|$))/i.test(text) ||
+          b.hasAttribute('data-close') || b.hasAttribute('data-dismiss')) {
+        try { b.click(); return true; } catch (e) {}
+      }
+    }
+    return false;
+  }
+
+  function hideOverlay(el) {
+    if (!el || !el.parentNode) return;
+    try {
+      if (el.tagName === 'IFRAME') {
+        try { el.src = 'about:blank'; } catch (e) {}
+      }
+      var media = el.querySelectorAll ? el.querySelectorAll('iframe,video,audio') : [];
+      for (var i = 0; i < media.length; i++) {
+        try {
+          if (media[i].tagName === 'IFRAME') media[i].src = 'about:blank';
+          else { media[i].pause(); media[i].removeAttribute('src'); media[i].load(); }
+        } catch (e) {}
+      }
+      el.setAttribute('data-bbtv-rescued', '1');
+      el.style.setProperty('display', 'none', 'important');
+    } catch (e) {
+      try { el.parentNode.removeChild(el); } catch (err) {}
+    }
+    restorePlayerFocus();
+    hud('Ad closed', 900);
+  }
+
+  function dismissOverlay(info) {
+    var el = info && info.el;
+    if (!el || !el.parentNode) return false;
+    if (closeControlIn(el)) {
+      setTimeout(function () {
+        if (el.parentNode && visible(el)) hideOverlay(el);
+        else restorePlayerFocus();
+      }, 350);
+    } else {
+      hideOverlay(el);
+    }
+    return true;
+  }
+
+  function topOverlay() {
+    var best = null;
+    var bestZ = -1;
+    function consider(el) {
+      var info = overlayFrom(el);
+      if (!info) return;
+      var z = 0;
+      try { z = parseInt(getComputedStyle(info.el).zIndex, 10) || 0; } catch (e) {}
+      if (!best || z >= bestZ) { best = info; bestZ = z; }
+    }
+    var body = document.body;
+    if (!body) return null;
+    for (var i = 0; i < body.children.length; i++) consider(body.children[i]);
+    var frames = body.querySelectorAll ? body.querySelectorAll('iframe') : [];
+    for (var j = 0; j < frames.length; j++) consider(frames[j]);
+    try {
+      var pts = [
+        [innerWidth / 2, innerHeight / 2],
+        [innerWidth * 0.25, innerHeight * 0.25], [innerWidth * 0.75, innerHeight * 0.25],
+        [innerWidth * 0.25, innerHeight * 0.75], [innerWidth * 0.75, innerHeight * 0.75],
+        [innerWidth * 0.9, innerHeight * 0.1], [innerWidth * 0.1, innerHeight * 0.9]
+      ];
+      for (var k = 0; k < pts.length; k++) {
+        var stack = document.elementsFromPoint(pts[k][0], pts[k][1]) || [];
+        for (var l = 0; l < stack.length; l++) consider(stack[l]);
+      }
+    } catch (e) {}
+    return best;
+  }
+
+  function startAdRescue() {
+    if (!isPlay) return;
+    var timer = null;
+
+    function scanNode(node) {
+      var info = overlayFrom(node);
+      if (!info) return false;
+      return dismissOverlay(info);
+    }
+
+    function scanAdded(root) {
+      if (!root || root.nodeType !== 1 || nativeOwned(root)) return false;
+      if (scanNode(root)) return true;
+      var inner = root.querySelectorAll ? root.querySelectorAll('iframe,ins') : [];
+      for (var i = 0; i < inner.length; i++) {
+        if (scanNode(inner[i])) return true;
+      }
+      var boxes = root.querySelectorAll ? root.querySelectorAll('div,section,aside,form') : [];
+      for (var j = 0; j < boxes.length && j < 500; j++) {
+        if (nativeOwned(boxes[j])) continue;
+        var cs; try { cs = getComputedStyle(boxes[j]); } catch (e) { continue; }
+        if (cs && (cs.position === 'fixed' || cs.position === 'absolute') && scanNode(boxes[j])) return true;
+      }
+      return false;
+    }
+
+    try {
+      new MutationObserver(function (muts) {
+        var added = [];
+        for (var i = 0; i < muts.length; i++) {
+          for (var j = 0; j < muts[i].addedNodes.length; j++) {
+            if (muts[i].addedNodes[j].nodeType === 1) added.push(muts[i].addedNodes[j]);
+          }
+        }
+        if (!added.length) return;
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          timer = null;
+          for (var k = 0; k < added.length; k++) {
+            if (scanAdded(added[k])) break;
+          }
+        }, 60);
+      }).observe(document.body || document.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+
+    setTimeout(function () {
+      var info = topOverlay();
+      if (info) { dismissOverlay(info); return; }
+      var els = document.querySelectorAll ? document.querySelectorAll('body div,body section,body aside') : [];
+      for (var i = 0; i < els.length; i++) {
+        if (nativeOwned(els[i])) continue;
+        var cs; try { cs = getComputedStyle(els[i]); } catch (e) { continue; }
+        if (cs && (cs.position === 'fixed' || cs.position === 'absolute') && scanNode(els[i])) break;
+      }
+    }, 1500);
+  }
+
   function startBufferWatch() {
     var t1 = null;
     var t2 = null;
@@ -690,6 +940,7 @@
   onReady(function () {
     watchNative();
     checkHostFallback();
+    if (isPlay) startAdRescue();
     if (nativeTV()) return;
     if (isPlay) document.documentElement.classList.add('bbtv-play');
     startWatchdog();
